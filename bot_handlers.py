@@ -3,6 +3,7 @@ from telegram import Update
 from telegram.ext import ContextTypes
 import expense_parser
 import sheets_handler
+import receipt_processor
 
 
 async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -15,7 +16,7 @@ I can help you track your daily expenses. Here's how to use me:
 📝 To add an expense:
 - Send a message like: "dinner 150 taka at local restaurant"
 - Or: "bought groceries 500 tk"
-- Or send a photo of your receipt (coming soon)
+- Or: Send a photo of your receipt 📸
 
 📊 To view expenses:
 - /thismonth - View this month's expenses
@@ -124,7 +125,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     
     if success:
         message = f"✅ Expense saved successfully!\n\n"
-        message += f"💰 Amount: ৳{float(expense_data['amount']):.2f}\n"
+        message += f"💰 Amount: ৳{expense_data['amount']:.2f}\n"
         message += f"📝 Description: {expense_data['description']}\n"
         message += f"📍 Place: {expense_data['place']}\n"
         message += f"📅 Date: {datetime.now().strftime('%Y-%m-%d %H:%M')}"
@@ -136,7 +137,65 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Handle receipt photos"""
-    await update.message.reply_text(
-        "📸 Receipt image received! However, OCR functionality is not yet implemented.\n"
-        "Please send expense details as text for now."
-    )
+    try:
+        # Send processing message
+        processing_msg = await update.message.reply_text("📸 Processing receipt image... Please wait.")
+        
+        # Get the photo (highest resolution)
+        photo = update.message.photo[-1]
+        
+        # Download photo
+        file = await context.bot.get_file(photo.file_id)
+        photo_bytes = await file.download_as_bytearray()
+        
+        # Process receipt
+        receipt_data = receipt_processor.process_receipt_image(bytes(photo_bytes))
+        
+        if not receipt_data:
+            await processing_msg.edit_text(
+                "❌ Could not process the receipt image.\n\n"
+                "Please make sure:\n"
+                "• The image is clear and well-lit\n"
+                "• The receipt is fully visible\n"
+                "• Text is readable\n\n"
+                "Or you can send the expense details as text instead."
+            )
+            return
+        
+        # Validate receipt data
+        if not receipt_processor.validate_receipt_data(receipt_data):
+            await processing_msg.edit_text(
+                "❌ Could not extract valid information from the receipt.\n"
+                "Please send expense details as text."
+            )
+            return
+        
+        # Prepare expense data for saving
+        expense_data = {
+            'amount': receipt_data['amount'],
+            'description': receipt_data['description'],
+            'place': receipt_data['place']
+        }
+        
+        # Save to Google Sheet
+        success = sheets_handler.save_to_sheet(expense_data)
+        
+        if success:
+            # Format and send summary
+            summary = receipt_processor.format_receipt_summary(receipt_data)
+            summary += f"\n📅 Saved at: {datetime.now().strftime('%Y-%m-%d %H:%M')}\n"
+            summary += "\n✅ Expense saved to your sheet!"
+            
+            await processing_msg.edit_text(summary)
+        else:
+            await processing_msg.edit_text(
+                "❌ Receipt processed but failed to save to Google Sheets.\n"
+                "Please try again or send expense details as text."
+            )
+            
+    except Exception as e:
+        print(f"Error handling photo: {e}")
+        await update.message.reply_text(
+            "❌ An error occurred while processing the receipt.\n"
+            "Please try again or send expense details as text."
+        )

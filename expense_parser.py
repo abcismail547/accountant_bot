@@ -9,7 +9,7 @@ genai.configure(api_key=config.GEMINI_API_KEY)
 
 def parse_expense_with_gemini(text):
     """Use Gemini to parse expense information from text"""
-    model = genai.GenerativeModel('gemini-pro')
+    model = genai.GenerativeModel('gemini-2.5-flash')
     
     prompt = f"""
     Extract expense information from the following text and return ONLY a JSON object with these exact fields:
